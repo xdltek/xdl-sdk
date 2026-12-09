@@ -85,7 +85,7 @@ its companion files, and the application that loads it.
 
 Architecture is detected automatically when `--arch` is omitted. Add `--check-only` to either
 command to assess the target or `--download-only` to stage its files. The installer fetches assets
-from the [GitHub Release](https://github.com/xdltek/xdl-sdk/releases/tag/v1.6.12.x), verifies each
+from the [GitHub Release](https://github.com/xdltek/xdl-sdk/releases/tag/1.6.12.x), verifies each
 file, then installs only the selected environment. This release includes one extra x86 deployment
 package to supply `librpp_perf.so.1`.
 

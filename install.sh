@@ -334,7 +334,7 @@ select_artifact() {
   while IFS=' ' read -r arch environment filename size hash version package; do
     [[ "$arch" == "$SELECTED_ARCH" && "$environment" == "$SDK_ENVIRONMENT" ]] || continue
     SDK_FILES+=("$filename")
-    SDK_URLS+=("https://github.com/xdltek/xdl-sdk/releases/download/v${SDK_VERSION}/${filename}")
+    SDK_URLS+=("https://github.com/xdltek/xdl-sdk/releases/download/${SDK_RELEASE_TAG}/${filename}")
     SDK_HASHES+=("$hash")
     SDK_SIZES+=("$size")
     SDK_DEB_IDS+=("$package")
@@ -623,7 +623,7 @@ print_remediation() {
   fi
 
   if [[ "$ARTIFACT_BLOCKED" -eq 1 ]]; then
-    printf '\n  Check the release assets at https://github.com/xdltek/xdl-sdk/releases/tag/v%s\n' "$SDK_VERSION"
+    printf '\n  Check the release assets at https://github.com/xdltek/xdl-sdk/releases/tag/%s\n' "$SDK_RELEASE_TAG"
     printf '  If your network requires a proxy, configure https_proxy before running the check again.\n'
   fi
 

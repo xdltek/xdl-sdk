@@ -81,7 +81,7 @@ GraphIR 后，在干净的目标主机上安装**部署环境**。部署环境�
 | ARM64 | `bash install.sh --arch aarch64` | `bash install.sh --environment deployment --arch aarch64` |
 
 省略 `--arch` 时自动识别主机架构。两种模式均可加 `--check-only` 预检，或加
-`--download-only` 提前下载文件。安装器从 [GitHub Release](https://github.com/xdltek/xdl-sdk/releases/tag/v1.6.12.x)
+`--download-only` 提前下载文件。安装器从 [GitHub Release](https://github.com/xdltek/xdl-sdk/releases/tag/1.6.12.x)
 获取对应的资产，逐个校验后安装。本版 x86 部署额外包含一个提供 `librpp_perf.so.1` 的包。
 
 脚本会先展示预检结果和安装计划；缺少依赖时会询问是否通过 APT 安装。所有条件
