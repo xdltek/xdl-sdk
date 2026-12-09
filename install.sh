@@ -2,22 +2,15 @@
 set -Eeuo pipefail
 
 readonly PRODUCT_NAME="XDL SDK"
-readonly SDK_VERSION="1.6.11"
-# The validated x86 delivery package retains its upstream 1.6.11.3 filename/version.
-readonly X86_FILE="xdl_sdk_1.6.11.3_x86_64_debian.run"
-readonly X86_URL="https://github.com/xdltek/xdl-sdk/releases/download/v1.6.11/${X86_FILE}"
-readonly X86_SHA256="6bd451ee91a275d2886bb1cb11788f0d9fd0d5ee79bf10b37b3476e94844d07b"
-readonly X86_SIZE="182504098"
-readonly ARM_FILE="xdl_sdk_1.6.11.4_aarch64_debian.run"
-readonly ARM_URL="https://github.com/xdltek/xdl-sdk/releases/download/v1.6.11/${ARM_FILE}"
-readonly ARM_SHA256="5f8376ef8b439730966f0a405578010ab787ea8f6253fbe2c07dbbff3858d2ab"
-readonly ARM_SIZE="190089217"
+# shellcheck source=release-assets.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/release-assets.sh"
 readonly MIN_EXTRA_BYTES=$((512 * 1024 * 1024))
 readonly SDK_RECORD_FILE="${XDL_SDK_RECORD_FILE:-/usr/local/rpp/doc/creation_timestamp.txt}"
 readonly SDK_UNINSTALL_SCRIPT="${XDL_SDK_UNINSTALL_SCRIPT:-/usr/local/rpp/doc/uninstall.sh}"
 
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$(pwd)/downloads}"
 SELECTED_ARCH=""
+SDK_ENVIRONMENT="development"
 ASSUME_YES=0
 CHECK_ONLY=0
 DOWNLOAD_ONLY=0
@@ -57,6 +50,8 @@ Usage:
 
 Options:
   --arch x86_64|aarch64  Select SDK architecture (default: detect host)
+  --environment development|deployment
+                          Development is the default; deployment runs exported GraphIR
   --check-only            Print the complete readiness report; change nothing
   --download-only         Check, verify, and download without installing
   --download-dir DIR      Store the installer in DIR (default: ./downloads)
@@ -142,9 +137,9 @@ package_installed() {
 
 artifact_reachable() {
   curl --fail --location --silent --head --connect-timeout 10 --max-time 30 \
-    "$SDK_URL" >/dev/null 2>&1 && return 0
+    "$1" >/dev/null 2>&1 && return 0
   curl --fail --location --silent --connect-timeout 10 --max-time 30 \
-    --range 0-0 --max-filesize 1048576 --output /dev/null "$SDK_URL" 2>/dev/null
+    --range 0-0 --max-filesize 1048576 --output /dev/null "$1" 2>/dev/null
 }
 
 installed_sdk_packages() {
@@ -168,6 +163,13 @@ detect_installed_sdk() {
     INSTALLED_SDK_VERSION="$(awk -F ':[[:space:]]*' '
       tolower($1) == "version" {gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}
     ' "$SDK_RECORD_FILE")"
+  fi
+
+  if [[ "$SDK_ENVIRONMENT" == "deployment" ]]; then
+    if [[ -e "$SDK_RECORD_FILE" || -e "$SDK_UNINSTALL_SCRIPT" ]] || (( ${#RESIDUAL_SDK_PACKAGES[@]} > 0 )); then
+      INSTALLED_SDK_STATE="deployment_conflict"
+    fi
+    return
   fi
 
   if [[ -z "$INSTALLED_SDK_VERSION" ]]; then
@@ -222,6 +224,14 @@ inspect_installed_sdk() {
         FAILED_CHECKS=$((FAILED_CHECKS + 1))
       fi
       ;;
+    deployment_conflict)
+      if [[ "$DOWNLOAD_ONLY" -eq 1 ]]; then
+        status_row "Installed SDK" "WARNING" "existing installation will be kept"
+      else
+        status_row "Installed SDK" "BLOCKED" "use a clean deployment host or remove the existing SDK first"
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+      fi
+      ;;
     residual)
       if [[ "$DOWNLOAD_ONLY" -eq 1 ]]; then
         status_row "Previous SDK remnants" "WARNING" "${#RESIDUAL_SDK_PACKAGES[@]} package(s) detected; download-only mode will not change them"
@@ -260,7 +270,7 @@ print_same_version_result() {
   section "RESULT" "XDL SDK is ready to use"
   printf '  %-24s %s\n' "Installed version" "$INSTALLED_SDK_VERSION"
   printf '  %-24s %s\n' "Version" "$SDK_VERSION"
-  printf '  %-24s %s\n' "Selected package" "$SDK_FILE"
+  printf '  %-24s %s\n' "Selected package" "${SDK_FILES[0]}"
   printf '  %-24s %s%s%s\n' "Required action" "$C_GREEN" "None — the requested SDK is already installed" "$C_RESET"
 
   printf '\n%sOPTIONAL: REINSTALL THIS VERSION%s\n' "$C_BOLD" "$C_RESET"
@@ -270,7 +280,7 @@ print_same_version_result() {
   printf '  %sIMPORTANT:%s Wait until the uninstall command finishes successfully.\n' "$C_YELLOW" "$C_RESET"
   printf '  Do not start installation while uninstall is still running.\n\n'
   printf '  %sStep 2 — Run the installer again%s\n' "$C_BOLD" "$C_RESET"
-  printf '    bash install.sh\n\n'
+  print_install_command
 }
 
 parse_options() {
@@ -279,6 +289,11 @@ parse_options() {
       --arch)
         [[ $# -ge 2 ]] || fail "--arch requires a value"
         SELECTED_ARCH="$(normalize_arch "$2")"
+        shift 2
+        ;;
+      --environment)
+        [[ $# -ge 2 ]] || fail "--environment requires development or deployment"
+        SDK_ENVIRONMENT="$2"
         shift 2
         ;;
       --check-only) CHECK_ONLY=1; shift ;;
@@ -306,16 +321,34 @@ parse_options() {
 select_artifact() {
   [[ -n "$SELECTED_ARCH" ]] || SELECTED_ARCH="$(normalize_arch "$(uname -m)")"
   case "$SELECTED_ARCH" in
-    x86_64)
-      SDK_URL="$X86_URL" SDK_FILE="$X86_FILE" SDK_SHA256="$X86_SHA256" SDK_SIZE="$X86_SIZE"
-      SDK_PACKAGE_VERSION="1.6.11.3"
-      ;;
-    aarch64)
-      SDK_URL="$ARM_URL" SDK_FILE="$ARM_FILE" SDK_SHA256="$ARM_SHA256" SDK_SIZE="$ARM_SIZE"
-      SDK_PACKAGE_VERSION="1.6.11.4"
-      ;;
+    x86_64|aarch64) ;;
     *) fail "unsupported architecture '$SELECTED_ARCH'; choose x86_64 or aarch64" ;;
   esac
+  case "$SDK_ENVIRONMENT" in
+    development|deployment) ;;
+    *) fail "unsupported environment '$SDK_ENVIRONMENT'; choose development or deployment" ;;
+  esac
+
+  SDK_FILES=() SDK_URLS=() SDK_HASHES=() SDK_SIZES=() SDK_DEB_IDS=() SDK_DEB_VERSIONS=()
+  local arch environment filename size hash version package
+  while IFS=' ' read -r arch environment filename size hash version package; do
+    [[ "$arch" == "$SELECTED_ARCH" && "$environment" == "$SDK_ENVIRONMENT" ]] || continue
+    SDK_FILES+=("$filename")
+    SDK_URLS+=("https://github.com/xdltek/xdl-sdk/releases/download/v${SDK_VERSION}/${filename}")
+    SDK_HASHES+=("$hash")
+    SDK_SIZES+=("$size")
+    SDK_DEB_IDS+=("$package")
+    SDK_DEB_VERSIONS+=("$version")
+  done <<< "$SDK_ARTIFACTS"
+  if [[ "$SDK_ENVIRONMENT" == "deployment" ]]; then
+    (( ${#SDK_FILES[@]} >= 3 )) || fail "deployment package list is incomplete"
+    # Release-scoped storage avoids collisions between Debian packages whose versions are reused.
+    DOWNLOAD_DIR="$DOWNLOAD_DIR/$SDK_VERSION/$SELECTED_ARCH/deployment"
+  else
+    (( ${#SDK_FILES[@]} == 1 )) || fail "development package list is incomplete"
+  fi
+  DOWNLOAD_DIR="$(realpath -m -- "$DOWNLOAD_DIR")"
+  SDK_PACKAGE_VERSION="${SDK_DEB_VERSIONS[0]}"
 }
 
 inspect_system() {
@@ -349,7 +382,7 @@ inspect_system() {
     FAILED_CHECKS=$((FAILED_CHECKS + 1))
   fi
 
-  if command -v dpkg-query >/dev/null && command -v apt-get >/dev/null; then
+  if command -v dpkg >/dev/null && command -v dpkg-query >/dev/null && command -v apt-get >/dev/null; then
     :
   else
     status_row "Software installation service" "FAILED" "required system service is unavailable"
@@ -361,7 +394,7 @@ inspect_system() {
     audit_output="$(dpkg --audit 2>/dev/null || true)"
   fi
   if [[ -z "$audit_output" ]]; then
-    if command -v dpkg-query >/dev/null && command -v apt-get >/dev/null; then
+    if command -v dpkg >/dev/null && command -v dpkg-query >/dev/null && command -v apt-get >/dev/null; then
       status_row "System services" "OK" "ready"
     fi
   else
@@ -435,6 +468,11 @@ install_missing_dependencies() {
     return
   fi
 
+  if [[ "$DOWNLOAD_ONLY" -eq 1 ]]; then
+    print_remediation
+    fail "Install the listed tools, then retry the download"
+  fi
+
   warn "Missing required packages: ${MISSING_PACKAGES[*]}"
   if [[ "$ASSUME_YES" -eq 0 ]]; then
     read -r -p "Install the missing packages with APT now? [y/N] " answer
@@ -454,19 +492,18 @@ install_missing_dependencies() {
 }
 
 inspect_download_readiness() {
-  section "PACKAGE" "SDK installation package"
+  section "PACKAGE" "SDK installation files"
   printf '  %-42s %-10s %s\n' "CHECK" "STATUS" "DETAILS"
 
   if [[ "$LOCAL_PACKAGE_STATE" == "verified" ]]; then
-    status_row "Installation package" "OK" "$SDK_FILE"
-    status_row "Package security check" "OK" "verified and safe to use"
+    status_row "Installation files" "OK" "${#SDK_FILES[@]} local file(s) verified by SHA-256"
   elif [[ "$LOCAL_PACKAGE_STATE" == "invalid" ]]; then
-    status_row "Local SDK package" "WARNING" "$SDK_PATH failed integrity verification; online replacement required"
+    status_row "Local SDK files" "WARNING" "a file failed integrity verification and needs replacement"
   else
-    status_row "Local SDK package" "NOT FOUND" "online download required"
+    status_row "Local SDK files" "NOT FOUND" "download required for ${#SDK_PENDING[@]} file(s)"
   fi
 
-  local available required disk_path
+  local available required disk_path index url_failed=0
   disk_path="$DOWNLOAD_DIR"
   if [[ "$CHECK_ONLY" -eq 0 ]]; then
     mkdir -p "$DOWNLOAD_DIR"
@@ -476,7 +513,10 @@ inspect_download_readiness() {
     done
   fi
   available="$(df -PB1 "$disk_path" | awk 'NR==2 {print $4}')"
-  required=$((SDK_SIZE + MIN_EXTRA_BYTES))
+  required=$MIN_EXTRA_BYTES
+  for index in "${SDK_PENDING[@]}"; do
+    required=$((required + SDK_SIZES[index]))
+  done
   if [[ "$available" =~ ^[0-9]+$ ]] && (( available >= required )); then
     status_row "Free disk space" "OK" "$(human_bytes "$available") available"
   else
@@ -495,12 +535,19 @@ inspect_download_readiness() {
     if ! package_installed curl || ! command -v curl >/dev/null; then
       status_row "Artifact server" "WAITING" "install curl, then check the SDK URL"
       CURL_UNAVAILABLE=1
-    elif artifact_reachable; then
-      status_row "Artifact server" "OK" "selected package is reachable"
     else
-      status_row "Artifact server" "BLOCKED" "SDK URL is not reachable from this network"
-      ARTIFACT_BLOCKED=1
-      FAILED_CHECKS=$((FAILED_CHECKS + 1))
+      for index in "${SDK_PENDING[@]}"; do
+        if ! artifact_reachable "${SDK_URLS[index]}"; then
+          status_row "Release download" "BLOCKED" "${SDK_FILES[index]} is unavailable"
+          url_failed=1
+        fi
+      done
+      if (( url_failed )); then
+        ARTIFACT_BLOCKED=1
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+      else
+        status_row "Release downloads" "OK" "required files are reachable"
+      fi
     fi
   fi
 
@@ -518,9 +565,10 @@ print_plan() {
   fi
   printf '  %-24s %s\n' "Product" "$PRODUCT_NAME"
   printf '  %-24s %s\n' "Version" "$SDK_VERSION"
+  printf '  %-24s %s\n' "Environment" "$SDK_ENVIRONMENT"
   printf '  %-24s %s\n' "Operating system" "$OS_NAME"
   printf '  %-24s %s\n' "Architecture" "$SELECTED_ARCH"
-  printf '  %-24s %s\n' "Package" "$SDK_FILE"
+  printf '  %-24s %s\n' "Package" "${SDK_FILES[*]}"
   if [[ "$LOCAL_PACKAGE_STATE" == "verified" ]]; then
     printf '  %-24s %s\n' "Package source" "verified local package"
   else
@@ -542,6 +590,7 @@ print_plan() {
     newer) printf '  %-24s %s\n' "Existing SDK" "$INSTALLED_SDK_VERSION (newer than requested)" ;;
     unknown) printf '  %-24s %s\n' "Existing SDK" "detected; version unknown" ;;
     residual) printf '  %-24s %s\n' "Existing SDK" "previous package remnants detected" ;;
+    deployment_conflict) printf '  %-24s %s\n' "Existing SDK" "use a clean host or remove the existing SDK first" ;;
   esac
   printf '  %-24s %s\n' "Operation" "$operation_mode"
 }
@@ -574,7 +623,7 @@ print_remediation() {
   fi
 
   if [[ "$ARTIFACT_BLOCKED" -eq 1 ]]; then
-    printf '\n  Check HTTPS access, firewall/allowlist rules, and proxy settings for the SDK server.\n'
+    printf '\n  Check the release assets at https://github.com/xdltek/xdl-sdk/releases/tag/v%s\n' "$SDK_VERSION"
     printf '  If your network requires a proxy, configure https_proxy before running the check again.\n'
   fi
 
@@ -590,21 +639,40 @@ print_remediation() {
     printf '\n  Clean all detected remnants with one command:\n\n'
     printf '    bash uninstall.sh\n'
     printf '\n  A normal installation can also perform this cleanup after confirmation.\n'
+  elif [[ "$INSTALLED_SDK_STATE" == "deployment_conflict" ]]; then
+    printf '\n  Use a clean deployment host, or run bash uninstall.sh on the target and then retry.\n'
   fi
 
   printf '\n  Re-run the read-only assessment after completing the actions above:\n\n'
-  printf '    bash install.sh --check-only\n\n'
+  print_install_command --check-only
+}
+
+print_install_command() {
+  printf '    bash install.sh --environment %q --arch %q --download-dir %q' \
+    "$SDK_ENVIRONMENT" "$SELECTED_ARCH" "$ORIGINAL_DOWNLOAD_DIR"
+  if (( $# )); then printf ' %q' "$@"; fi
+  printf '\n\n'
 }
 
 print_ready_result() {
   printf '\n%s%s' "$C_GREEN" "$C_BOLD"
   printf '%s\n' '============================================================'
-  printf '  READY TO INSTALL XDL SDK %s\n' "$SDK_VERSION"
+  if [[ "$SELECTED_ARCH" == "$HOST_ARCH" ]]; then
+    printf '  READY TO INSTALL XDL SDK %s\n' "$SDK_VERSION"
+  else
+    printf '  SDK FILES CHECKED FOR %s\n' "$SELECTED_ARCH"
+  fi
   printf '%s%s\n' '============================================================' "$C_RESET"
-  printf '  Your computer and installation package are ready.\n'
+  if [[ "$SELECTED_ARCH" != "$HOST_ARCH" ]]; then
+    printf '  Run the installation command on a %s computer.\n' "$SELECTED_ARCH"
+  elif [[ "$LOCAL_PACKAGE_STATE" == "verified" ]]; then
+    printf '  The required local files passed integrity verification.\n'
+  else
+    printf '  The installer will download and verify the required files during setup.\n'
+  fi
   printf '  No changes were made during this check.\n\n'
   printf '  %sNext step:%s\n' "$C_BOLD" "$C_RESET"
-  printf '    bash install.sh\n\n'
+  print_install_command
 }
 
 confirm_plan() {
@@ -642,49 +710,71 @@ uninstall_older_sdk() {
 }
 
 verify_installer() {
-  local path="$1" actual_size actual_sha256
-  [[ -s "$path" ]] || return 1
-  actual_size="$(wc -c < "$path" | tr -d '[:space:]')"
-  [[ "$actual_size" == "$SDK_SIZE" ]] || return 1
-  actual_sha256="$(sha256sum "$path" | awk '{print $1}')"
-  [[ "$actual_sha256" == "$SDK_SHA256" ]]
+  local path="$1" index="$2" actual_size actual_sha256
+  [[ -f "$path" && -s "$path" ]] || return 1
+  actual_size="$(stat -c %s -- "$path")" || return 1
+  [[ "$actual_size" == "${SDK_SIZES[index]}" ]] || return 1
+  actual_sha256="$(sha256sum < "$path")" || return 1
+  [[ "${actual_sha256%% *}" == "${SDK_HASHES[index]}" ]]
 }
 
 inspect_local_package() {
-  SDK_PATH="$DOWNLOAD_DIR/$SDK_FILE"
-  LOCAL_PACKAGE_STATE="missing"
-  if [[ -e "$SDK_PATH" ]]; then
-    if verify_installer "$SDK_PATH"; then
-      LOCAL_PACKAGE_STATE="verified"
-    else
-      LOCAL_PACKAGE_STATE="invalid"
+  local index path
+  SDK_PENDING=()
+  LOCAL_PACKAGE_STATE="verified"
+  for index in "${!SDK_FILES[@]}"; do
+    path="$DOWNLOAD_DIR/${SDK_FILES[index]}"
+    if ! verify_installer "$path" "$index"; then
+      SDK_PENDING+=("$index")
+      if [[ -e "$path" ]]; then
+        LOCAL_PACKAGE_STATE="invalid"
+      elif [[ "$LOCAL_PACKAGE_STATE" == "verified" ]]; then
+        LOCAL_PACKAGE_STATE="missing"
+      fi
     fi
-  fi
+  done
 }
 
 download_sdk() {
-  SDK_PATH="$DOWNLOAD_DIR/$SDK_FILE"
-  TEMP_PATH="$SDK_PATH.tmp"
-  trap 'rm -f "${TEMP_PATH:-}"' EXIT
+  local index path
+  SDK_PATHS=()
+  section "PREPARE" "Preparing the SDK files"
+  trap 'if [[ -n "${TEMP_PATH:-}" ]]; then rm -f -- "$TEMP_PATH"; fi' EXIT
+  for index in "${!SDK_FILES[@]}"; do
+    path="$DOWNLOAD_DIR/${SDK_FILES[index]}"
+    if ! verify_installer "$path" "$index"; then
+      TEMP_PATH="$(mktemp -- "$DOWNLOAD_DIR/.sdk-download.XXXXXX")"
+      info "Downloading ${SDK_FILES[index]}"
+      curl --fail --location --show-error --progress-bar --retry 3 --retry-delay 2 \
+        --output "$TEMP_PATH" "${SDK_URLS[index]}" || fail "could not download ${SDK_FILES[index]}"
+      verify_installer "$TEMP_PATH" "$index" || fail "integrity check failed for ${SDK_FILES[index]}"
+      chmod 644 -- "$TEMP_PATH"
+      mv -fT -- "$TEMP_PATH" "$path"
+      TEMP_PATH=""
+    fi
+    SDK_PATHS+=("$path")
+    success "Verified ${SDK_FILES[index]}"
+  done
+}
 
-  section "PREPARE" "Preparing the SDK package"
-  if verify_installer "$SDK_PATH"; then
-    success "Using verified local package: $SDK_PATH"
-    return
+install_deployment() {
+  local index installed
+  section "INSTALL" "Installing the GraphIR deployment environment"
+  INSTALL_LOG="$(mktemp -- "$DOWNLOAD_DIR/install-XXXXXXXX.log")"
+  info "Installing the device driver, runtime, and device monitor."
+  if ! run_as_root apt-get install -y --no-remove "${SDK_PATHS[@]}" 2>&1 | tee -a "$INSTALL_LOG"; then
+    fail "Deployment installation did not complete. Review $INSTALL_LOG"
   fi
-
-  if [[ -e "$SDK_PATH" ]]; then
-    warn "Existing package is incomplete or failed integrity verification; downloading again"
-  fi
-  rm -f "$TEMP_PATH"
-
-  info "Downloading $SDK_FILE"
-  curl --fail --location --show-error --progress-bar --retry 3 --retry-delay 2 \
-    --output "$TEMP_PATH" "$SDK_URL" || fail "SDK download failed"
-  verify_installer "$TEMP_PATH" || fail "SDK package size or SHA-256 verification failed"
-  mv -f "$TEMP_PATH" "$SDK_PATH"
-  chmod +x "$SDK_PATH"
-  success "Package download and integrity verification completed"
+  for index in "${!SDK_DEB_IDS[@]}"; do
+    installed="$(dpkg-query -W -f='${db:Status-Abbrev} ${Version}' "${SDK_DEB_IDS[index]}")" ||
+      fail "Could not verify ${SDK_DEB_IDS[index]}. Review $INSTALL_LOG"
+    [[ "$installed" == "ii  ${SDK_DEB_VERSIONS[index]}" ]] ||
+      fail "${SDK_DEB_IDS[index]} is not installed at the expected version. Review $INSTALL_LOG"
+  done
+  success "Deployment packages installed. Restart when convenient, then verify device access:"
+  printf '%s\n' '    LD_LIBRARY_PATH="/usr/local/rpp/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ae-smi'
+  info "Run your exported GraphIR with the same library path."
+  info "Installation log: $INSTALL_LOG"
 }
 
 install_sdk() {
@@ -696,7 +786,7 @@ install_sdk() {
   info "A complete installation log will be saved to: $INSTALL_LOG"
 
   set +e
-  run_as_root bash "$SDK_PATH" "${args[@]}" 2>&1 | tee "$INSTALL_LOG" | format_sdk_output
+  run_as_root bash "${SDK_PATHS[0]}" "${args[@]}" 2>&1 | tee "$INSTALL_LOG" | format_sdk_output
   local pipeline_status=("${PIPESTATUS[@]}")
   set -e
   install_status="${pipeline_status[0]}"
@@ -825,6 +915,7 @@ post_install_guidance() {
 
 main() {
   parse_options "$@"
+  ORIGINAL_DOWNLOAD_DIR="$DOWNLOAD_DIR"
   select_artifact
   banner
   if [[ "$CHECK_ONLY" -eq 1 ]]; then
@@ -852,7 +943,6 @@ main() {
   fi
 
   install_missing_dependencies
-  cleanup_residual_sdk_packages
   inspect_download_readiness
   print_plan
 
@@ -872,15 +962,20 @@ main() {
   fi
 
   confirm_plan
-  uninstall_older_sdk
   download_sdk
   if [[ "$DOWNLOAD_ONLY" -eq 1 ]]; then
-    success "Download-only operation completed: $SDK_PATH"
+    success "Download-only operation completed: $DOWNLOAD_DIR"
     exit 0
   fi
 
-  install_sdk
-  post_install_guidance
+  cleanup_residual_sdk_packages
+  uninstall_older_sdk
+  if [[ "$SDK_ENVIRONMENT" == "deployment" ]]; then
+    install_deployment
+  else
+    install_sdk
+    post_install_guidance
+  fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

@@ -12,6 +12,7 @@
 <p align="center">
   <a href="#install-in-three-steps">Quick start</a> ·
   <a href="#support-scope">Support scope</a> ·
+  <a href="#from-onnx-to-graphir">GraphIR</a> ·
   <a href="#what-is-checked-before-installation">Preflight</a> ·
   <a href="release_note_en.md">Release notes</a> ·
   <a href="README_CN.md">中文</a>
@@ -28,13 +29,13 @@ size and SHA-256 before starting the SDK installer.
 
 | Customer benefit | Description |
 | --- | --- |
-| Visible readiness | A clear status table covers the OS, kernel, libraries, build tools, driver prerequisites, and network |
+| Visible readiness | The preflight report shows host compatibility, setup tools, and package availability |
 | Fail-safe workflow | Auto-fixable tools include repair guidance; safety issues such as a broken package database, architecture mismatch, or insufficient storage stop installation |
 | Platform-aware delivery | Detects x86_64/aarch64 automatically and supports explicit package selection |
 | Delivery integrity | Uses HTTPS and validates the published file size and SHA-256 |
 | Operations-friendly | Supports check-only, download-only, unattended, and custom-directory modes |
 
-> **Current version:** `1.6.11`　|　[View changes and known limitations](release_note_en.md)
+> **SDK release:** `1.6.12.x` · [Release notes and package checksums](release_note_en.md)
 
 ## Support Scope
 
@@ -42,9 +43,8 @@ size and SHA-256 before starting the SDK installer.
 | --- | --- |
 | Operating-system family | Ubuntu and Debian using APT/dpkg |
 | CPU architectures | x86_64 and aarch64 |
-| SDK format | Debian `.run` installer |
+| SDK format | Development `.run` installer or deployment `.deb` packages |
 | Driver integration | DKMS; driver installation is required by the current release |
-| Existing field record | Ubuntu 20.04.6 LTS on x86_64; `ae-smi` detected an RPP_R9 device after reboot |
 
 > Run `--check-only` before deployment on every distribution release, kernel, and ARM host.
 > A successful script check does not certify a particular accelerator model or workload.
@@ -54,7 +54,7 @@ size and SHA-256 before starting the SDK installer.
 ### 1. Get the installer
 
 ```bash
-git clone https://github.com/xdltek/xdl-sdk.git
+git clone --branch 1.6.12.x https://github.com/xdltek/xdl-sdk.git
 cd xdl-sdk
 ```
 
@@ -72,6 +72,22 @@ the SDK, or modifying the host.
 ```bash
 bash install.sh
 ```
+
+Start with **development** to build and test OpenRT inference and export GraphIR. For an
+application with a verified GraphIR export, install **deployment** on a clean target host.
+Deployment provides the device driver, runtime, and `ae-smi`. Bring your own exported graph,
+its companion files, and the application that loads it.
+
+| Target | Development | GraphIR deployment |
+| --- | --- | --- |
+| x86-64 | `bash install.sh --arch x86_64` | `bash install.sh --environment deployment --arch x86_64` |
+| ARM64 | `bash install.sh --arch aarch64` | `bash install.sh --environment deployment --arch aarch64` |
+
+Architecture is detected automatically when `--arch` is omitted. Add `--check-only` to either
+command to assess the target or `--download-only` to stage its files. The installer fetches assets
+from the [GitHub Release](https://github.com/xdltek/xdl-sdk/releases/tag/v1.6.12.x), verifies each
+file, then installs only the selected environment. This release includes one extra x86 deployment
+package to supply `librpp_perf.so.1`.
 
 The installer prints the preflight results and installation plan first. If dependencies are
 missing, it asks before using APT. It requests final confirmation only after every requirement
@@ -98,15 +114,17 @@ directory. Place the package there, then run the same single command:
 xdl-sdk/
 ├── install.sh
 └── downloads/
-    └── xdl_sdk_1.6.11.3_x86_64_debian.run
+    └── xdl_sdk_1.6.12.1_x86_64_debian.run
 ```
 
 ```bash
 bash install.sh
 ```
 
-The validated x86_64 delivery keeps package version `1.6.11.3`; for an aarch64 host, use
-`xdl_sdk_1.6.11.4_aarch64_debian.run`. The installer checks the local
+For an aarch64 development host, use `xdl_sdk_1.6.12.2_aarch64_debian.run`. For deployment,
+copy the release files for your target to `downloads/1.6.12.x/<architecture>/deployment/`
+using their release asset names. The target still needs access to any OS dependencies not already
+installed. The installer checks the local
 file size and SHA-256 first. A verified local package requires neither `curl` nor proxy or
 GitHub access. Online download is used only when the local package is absent or invalid.
 
@@ -122,16 +140,14 @@ bash install.sh --download-dir /data/xdl-sdk
 Before downloading a new package, the installer reads
 `/usr/local/rpp/doc/creation_timestamp.txt` and applies these rules:
 
-This appears as a separate `[PRECHECK] Installed SDK status` section and is not one of the
-five installation stages. If the requested version is already installed, the installer
-shows a final `[RESULT]` and exits, so stages `[1/5]` through `[5/5]` do not appear. The
-five-stage workflow starts only when checking, downloading, or installation must continue.
+The `[CURRENT]` check shows any existing SDK. If the selected development build is already
+installed, the installer shows `[RESULT]` and exits.
 
 | Installed state | Installer behavior |
 | --- | --- |
 | Not installed | Continue with the normal preflight, download, and installation |
 | Same as the requested version | Clearly report that no action is required and exit successfully; an optional two-step reinstall path emphasizes the uninstall command, the requirement to wait for completion, and the installer rerun command |
-| Older than the requested version | Announce the upgrade; after confirmation, finish uninstalling the old SDK and verify removal before downloading and installing the new version |
+| Older development build | Verify the new package first, then remove the old SDK after confirmation |
 | Newer than the requested version | Block downgrade; to switch versions, uninstall manually and run the installer again |
 | SDK detected but version unknown | Block installation to avoid overwriting an unknown environment; contact XDL Technical Support or uninstall manually |
 | SDK packages or `rc` configuration remnants remain after uninstall | List the exact packages; a normal installation cleans and verifies them after confirmation, `--yes` confirms automatically, and `--check-only` prints the exact cleanup command without changing the host |
@@ -153,7 +169,7 @@ Each item is marked `OK`, `MISSING`, `WARNING`, `SKIPPED`, or `BLOCKED`:
 
 | Category | Checks |
 | --- | --- |
-| Installed-version precheck | Identify the current SDK before the five-stage workflow and decide whether to finish, upgrade, or block overwrite |
+| Installed-version precheck | Detect an existing SDK and show whether to keep it, upgrade it, or remove it first |
 | System compatibility | Distribution, CPU architecture, Linux kernel, APT/dpkg, package database, sudo/root access |
 | Base tooling | `coreutils`; `curl` and `ca-certificates` are required only for online download |
 | SDK-owned dependencies | The `.run` installer and Debian packages handle runtime libraries, build tools, DKMS, and kernel headers |
@@ -165,13 +181,12 @@ Example:
 [REQUIREMENTS] Installation requirements
   Required setup tools                       OK         available
 
-[PACKAGE] SDK installation package
-  Installation package                       OK         xdl_sdk_1.6.11.3_x86_64_debian.run
-  Package security check                     OK         verified and safe to use
+[PACKAGE] SDK installation files
+  Installation files                        OK         1 local file(s) verified by SHA-256
   Free disk space                            OK         54.3 GiB available
 
 ============================================================
-  READY TO INSTALL XDL SDK 1.6.11
+  READY TO INSTALL XDL SDK 1.6.12.x
 ============================================================
   Next step:
     bash install.sh
@@ -217,9 +232,39 @@ Show complete help:
 bash install.sh --help
 ```
 
+## From ONNX to GraphIR
+
+Run the SDK's MPS service before opening the OpenRT or GraphIR application. On a deployment host
+without an existing service instance, start one in a separate terminal or through your service manager:
+
+```bash
+LD_LIBRARY_PATH="/usr/local/rpp/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" /usr/local/rpp/bin/rpp_server
+```
+
+1. **Build and run the OpenRT baseline.** Parse the ONNX model, then build the engine with
+   `IBuilder::buildEngineWithConfig`. Create an execution context, bind the input and output
+   buffers, and run inference. A bindings-based application can use `executeV2`. Save the final
+   outputs for representative inputs after running your existing pre- and postprocessing.
+2. **Compose and export the graph.** For an image model, connect device resize and normalization
+   to the model input, then connect the model output to supported device postprocessing.
+   Match the shape, layout, and type at each boundary. Keep unsupported operations in the
+   application. Build the resulting network and use its execution context's `exportIR` with the
+   export settings for your model. Preserve the entire export directory, including the weights
+   and other referenced files.
+3. **Verify and replay on the target.** Compare replay results with the OpenRT baseline using
+   model-appropriate tolerance before deploying. In your target application, validate with
+   `rppGraphIRValidate`, load with `rppGraphIRLoad`, set the base directory for companion files,
+   bind the required memory, and instantiate the graph. Get the executable graph and submit it
+   with `rppGraphLaunch`. Synchronize before reading the results. The target runs the exported
+   graph directly without building an ONNX engine.
+
+Keeping intermediate tensors on the device can reduce host-device transfers and improve
+end-to-end latency. Measure the result on the target with real inputs. Export support depends
+on the model and operators. Replay compatibility depends on the target runtime and hardware.
+
 ## Verify the Installation
 
-Show the SDK build record:
+For development, check the SDK build record:
 
 ```bash
 cat /usr/local/rpp/doc/creation_timestamp.txt
@@ -238,6 +283,13 @@ After installing the driver, reboot so DKMS can load the module for the running 
 Then validate the device (press `q` to exit):
 
 ```bash
+ae-smi
+```
+
+On a deployment host, set the SDK library path for `ae-smi` and for your GraphIR application:
+
+```bash
+export LD_LIBRARY_PATH="/usr/local/rpp/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ae-smi
 ```
 
@@ -346,8 +398,7 @@ Do not force-load a module after signature, kernel-version, or unresolved-symbol
 - `azurengine-rpp-drv-api-mps-on`: multi-thread mode; requires `rpp_server`.
 - `azurengine-rpp-drv-api-mps-off`: single-thread mode.
 
-The `.deb` packages required for MPS mode switching are **not included in the current
-customer delivery**, so this is not a customer self-service operation. Contact XDL Technical
+The deployment environment ships the MPS-on runtime. To change the mode, contact XDL Technical
 Support and provide the SDK version, CPU architecture, current `rpp-drv-api` package state,
 and intended use case. Support will confirm compatibility, provide the matching package,
 and guide the change.

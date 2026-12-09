@@ -12,6 +12,7 @@
 <p align="center">
   <a href="#三步完成安装">快速安装</a> ·
   <a href="#支持范围">支持范围</a> ·
+  <a href="#从-onnx-到-graphir">GraphIR</a> ·
   <a href="#安装前会检查什么">安装预检</a> ·
   <a href="release_note.md">版本说明</a> ·
   <a href="README.md">English</a>
@@ -27,13 +28,13 @@ XDL SDK Installer 是 XDL SDK 的官方命令行交付入口。仓库不保存�
 
 | 客户价值 | 说明 |
 | --- | --- |
-| 安装前可见 | 用清晰的状态表展示操作系统、内核、依赖库、构建工具、驱动依赖和网络状态 |
+| 安装前可见 | 预检报告显示主机兼容性、安装工具和下载包是否可用 |
 | 风险前置 | 缺少依赖时列出用途与修复命令；仅包管理器损坏、架构不匹配等安全问题阻止安装 |
 | 平台适配 | 自动识别 x86_64 / aarch64，也允许显式选择下载架构 |
 | 交付可信 | 下载使用 HTTPS，并按发布元数据校验文件大小和 SHA-256 |
 | 运维友好 | 支持只检查、只下载、无人值守安装和自定义下载目录 |
 
-> **当前版本：** `1.6.11`　|　[查看版本差异与已知限制](release_note.md)
+> **SDK 版本** `1.6.12.x` · [版本说明和软件包校验值](release_note.md)
 
 ## 支持范围
 
@@ -41,9 +42,8 @@ XDL SDK Installer 是 XDL SDK 的官方命令行交付入口。仓库不保存�
 | --- | --- |
 | 操作系统家族 | Ubuntu、Debian（APT / dpkg） |
 | CPU 架构 | x86_64、aarch64 |
-| SDK 安装包 | Debian `.run` 安装包 |
+| SDK 安装包 | 开发环境 `.run` 安装包或部署环境 `.deb` 软件包 |
 | 驱动方式 | DKMS；当前版本必须安装驱动 |
-| 已有现场记录 | Ubuntu 20.04.6 LTS / x86_64；重启后 `ae-smi` 已识别 RPP_R9 设备 |
 
 > 不同发行版版本、内核和 ARM 主机仍应在正式部署前执行 `--check-only`，并按贵司
 > 变更流程完成验证。脚本通过不代表特定硬件型号或业务负载已经认证。
@@ -53,7 +53,7 @@ XDL SDK Installer 是 XDL SDK 的官方命令行交付入口。仓库不保存�
 ### 1. 获取安装工具
 
 ```bash
-git clone https://github.com/xdltek/xdl-sdk.git
+git clone --branch 1.6.12.x https://github.com/xdltek/xdl-sdk.git
 cd xdl-sdk
 ```
 
@@ -70,6 +70,19 @@ bash install.sh --check-only
 ```bash
 bash install.sh
 ```
+
+初次使用请安装**开发环境**，用于构建和验证 OpenRT 推理以及导出 GraphIR。完成开发并验证
+GraphIR 后，在干净的目标主机上安装**部署环境**。部署环境提供设备驱动、运行时和
+`ae-smi`，需要另行拷贝导出的图、配套文件以及加载图的应用程序。
+
+| 目标平台 | 开发环境 | GraphIR 部署环境 |
+| --- | --- | --- |
+| x86-64 | `bash install.sh --arch x86_64` | `bash install.sh --environment deployment --arch x86_64` |
+| ARM64 | `bash install.sh --arch aarch64` | `bash install.sh --environment deployment --arch aarch64` |
+
+省略 `--arch` 时自动识别主机架构。两种模式均可加 `--check-only` 预检，或加
+`--download-only` 提前下载文件。安装器从 [GitHub Release](https://github.com/xdltek/xdl-sdk/releases/tag/v1.6.12.x)
+获取对应的资产，逐个校验后安装。本版 x86 部署额外包含一个提供 `librpp_perf.so.1` 的包。
 
 脚本会先展示预检结果和安装计划；缺少依赖时会询问是否通过 APT 安装。所有条件
 满足后，需要客户再次确认才会下载和安装 SDK。
@@ -94,15 +107,16 @@ SDK 安装包。仓库已经包含空的 `downloads/` 目录；将安装包放�
 xdl-sdk/
 ├── install.sh
 └── downloads/
-    └── xdl_sdk_1.6.11.3_x86_64_debian.run
+    └── xdl_sdk_1.6.12.1_x86_64_debian.run
 ```
 
 ```bash
 bash install.sh
 ```
 
-x86_64 交付包沿用已验证的 `1.6.11.3` 包版本；aarch64 主机对应文件名为
-`xdl_sdk_1.6.11.4_aarch64_debian.run`。安装器会优先检查
+ARM64 开发包为 `xdl_sdk_1.6.12.2_aarch64_debian.run`。部署环境请将目标架构的资产
+按 Release 上的文件名放入 `downloads/1.6.12.x/<架构>/deployment/`。如果系统依赖尚未
+安装，目标主机仍需能获取这些依赖。安装器会优先检查
 本地文件的大小和 SHA-256；校验通过后直接安装，不要求 `curl`，也不检查代理或
 GitHub 下载地址。文件缺失或校验失败时，才会切换到在线下载。
 
@@ -117,15 +131,13 @@ bash install.sh --download-dir /data/xdl-sdk
 安装器会在下载新安装包之前读取 `/usr/local/rpp/doc/creation_timestamp.txt`，并按以下
 规则处理已有 SDK：
 
-该检查以独立的 `[PRECHECK] 已安装 SDK 状态` 显示，不属于后续五阶段安装流程。
-如果目标版本已经安装，安装器会直接显示 `[RESULT]` 结论并结束，因此不会再显示
-`[1/5]` 至 `[5/5]`；只有需要继续检查、下载或安装时，才会进入完整五阶段流程。
+`[CURRENT]` 显示已有 SDK。若已安装所选开发构建，脚本会显示 `[RESULT]` 并结束。
 
 | 已安装状态 | 安装器行为 |
 | --- | --- |
 | 未安装 | 继续正常预检、下载和安装 |
 | 与目标版本相同 | 明确显示“无需操作”并正常退出；如需重新安装，会以可选的两步操作显示卸载命令、等待卸载完成的警告及重新运行命令 |
-| 低于目标版本 | 明确提示升级；经用户确认后完整执行旧版本卸载，确认卸载结束后才下载和安装新版本 |
+| 低于目标版本的开发环境 | 先校验新包，经确认后卸载旧版本 |
 | 高于目标版本 | 阻止降级；如确需切换版本，先手动卸载，再重新运行安装器 |
 | 已检测到 SDK 但版本未知 | 阻止安装，避免覆盖不明确的环境；请联系 XDL 技术支持或先手动卸载 |
 | 卸载后仍有 SDK 软件包或 `rc` 配置残留 | 显示具体包名；正常安装经确认后自动清理并验证，`--yes` 自动确认，`--check-only` 只显示精确清理命令而不修改系统 |
@@ -147,7 +159,7 @@ bash uninstall.sh
 
 | 分类 | 检查内容 |
 | --- | --- |
-| 已安装版本预检 | 在五阶段流程前识别当前 SDK 版本，并决定直接结束、升级或阻止覆盖 |
+| 已安装版本预检 | 识别已有 SDK，并提示保留、升级或先卸载 |
 | 系统兼容性 | 发行版、CPU 架构、Linux 内核、APT/dpkg、包数据库健康状态、sudo/root 权限 |
 | 基础工具 | `coreutils`；仅在线下载时需要 `curl` 和 `ca-certificates` |
 | SDK 自身依赖 | 运行库、构建工具、DKMS 和内核头文件由 `.run` 安装器及 Debian 软件包处理 |
@@ -159,13 +171,12 @@ bash uninstall.sh
 [REQUIREMENTS] Installation requirements
   Required setup tools                       OK         available
 
-[PACKAGE] SDK installation package
-  Installation package                       OK         xdl_sdk_1.6.11.3_x86_64_debian.run
-  Package security check                     OK         verified and safe to use
+[PACKAGE] SDK installation files
+  Installation files                        OK         1 local file(s) verified by SHA-256
   Free disk space                            OK         54.3 GiB available
 
 ============================================================
-  READY TO INSTALL XDL SDK 1.6.11
+  READY TO INSTALL XDL SDK 1.6.12.x
 ============================================================
   Next step:
     bash install.sh
@@ -212,9 +223,33 @@ sudo dpkg --configure -a
 bash install.sh --help
 ```
 
+## 从 ONNX 到 GraphIR
+
+运行 OpenRT 或 GraphIR 应用前，先确认 SDK 的 MPS 服务已启动。如果部署主机还没有运行
+实例，可在单独终端执行以下命令，或通过服务管理器启动：
+
+```bash
+LD_LIBRARY_PATH="/usr/local/rpp/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" /usr/local/rpp/bin/rpp_server
+```
+
+1. **构建并运行 OpenRT 基线。** 解析 ONNX 模型，用 `IBuilder::buildEngineWithConfig`
+   构建引擎，创建执行上下文并绑定输入输出缓冲区。基于绑定的应用可用 `executeV2`
+   运行推理。对代表性输入执行原有的前处理、推理和后处理，保存最终结果。
+2. **组图并导出。** 以图像模型为例，将设备侧缩放、归一化接到模型输入，再将模型输出
+   接到设备支持的后处理。确保各阶段的张量形状、布局和类型匹配。不支持的操作保留在应用中。
+   构建组合后的网络，再用执行上下文的 `exportIR` 按模型对应的配置导出。保留整个导出目录，
+   包括权重和其他依赖文件。
+3. **验证并在目标端回放。** 先按模型所需容差比较 GraphIR 回放和 OpenRT 基线结果。
+   目标应用使用 `rppGraphIRValidate` 校验、`rppGraphIRLoad` 加载，设置配套文件所在目录，
+   绑定所需内存并实例化图。获取可执行图后使用 `rppGraphLaunch` 提交，等执行同步完成再
+   读取结果。目标端直接运行导出的图，无需构建 ONNX 引擎。
+
+让中间张量留在设备侧可以减少主机和设备之间的数据搬运，有机会降低端到端时延。请用实际
+输入在目标主机测量。导出取决于模型和算子，回放兼容性取决于目标运行时和硬件。
+
 ## 安装后验证
 
-### 1. 查看 SDK 版本记录
+### 1. 查看开发环境的 SDK 版本记录
 
 ```bash
 cat /usr/local/rpp/doc/creation_timestamp.txt
@@ -237,6 +272,13 @@ ae-smi
 ```
 
 正常显示设备信息表示驱动与设备已生效；按 `q` 退出。
+
+部署环境请先为 `ae-smi` 与 GraphIR 应用设置 SDK 动态库路径：
+
+```bash
+export LD_LIBRARY_PATH="/usr/local/rpp/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+ae-smi
+```
 
 ## 卸载
 
@@ -352,8 +394,8 @@ sudo chmod 666 /dev/rpp0_entire_ctrl /dev/ve0_entire_ctrl
 - `azurengine-rpp-drv-api-mps-on`：多线程模式，需要配合 `rpp_server`。
 - `azurengine-rpp-drv-api-mps-off`：单线程模式。
 
-MPS 配置切换所需的 `.deb` 包**不包含在当前客户交付中**，因此不支持客户自行切换。
-如业务需要变更模式，请联系 XDL 技术支持人员，并提供 SDK 版本、CPU 架构、当前
+部署环境提供 MPS-on 运行时。如业务需要变更模式，请联系 XDL 技术支持人员，并提供
+SDK 版本、CPU 架构、当前
 `rpp-drv-api` 包状态和使用场景。技术支持将确认兼容性、提供匹配的软件包和操作指导。
 
 ```bash

@@ -1,4 +1,6 @@
 *.run
+*.deb
+/sdk_source/
 *.run.tmp
 *.log
 !agent.log

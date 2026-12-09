@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 
 readonly PRODUCT_NAME="XDL SDK"
-readonly SDK_VERSION="1.6.11"
+# shellcheck source=release-assets.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/release-assets.sh"
 readonly SDK_RECORD_FILE="${XDL_SDK_RECORD_FILE:-/usr/local/rpp/doc/creation_timestamp.txt}"
 readonly SDK_UNINSTALL_SCRIPT="${XDL_SDK_UNINSTALL_SCRIPT:-/usr/local/rpp/doc/uninstall.sh}"
 
